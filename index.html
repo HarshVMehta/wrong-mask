@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wrong Mask: one face, too many accounts</title>
+<meta name="description" content="A 90-second runner about being logged in as the wrong person.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;800&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#241b35;--paper:#fffbf2;--sun:#f5b82e}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--ink);color:var(--paper);font-family:"Bricolage Grotesque",system-ui,sans-serif;font-weight:800;display:flex;flex-direction:column;overflow:hidden;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 16px;min-height:52px;white-space:nowrap;font-variant-numeric:tabular-nums}
+#clock{font-size:clamp(18px,3vw,28px)}#score{font-size:clamp(18px,3vw,28px)}#hearts{font-size:clamp(18px,3vw,28px);letter-spacing:3px;color:#ff6b57}
+#mute{background:none;border:2px solid #6b5f85;color:var(--paper);border-radius:8px;font:inherit;font-size:13px;padding:4px 9px;cursor:pointer}
+main{position:relative;flex:1;min-height:0}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#controls{display:flex;justify-content:center;gap:10px;padding:10px 12px 14px}
+#controls button{flex:0 1 200px;display:flex;align-items:center;justify-content:center;gap:8px;border:4px solid var(--ink);outline:3px solid transparent;border-radius:16px;background:var(--paper);color:var(--ink);font:inherit;font-size:clamp(14px,2vw,20px);padding:4px 10px;min-height:72px;cursor:pointer;touch-action:none}
+#controls img{width:52px;height:52px;pointer-events:none}
+#controls .hit{transform:translateY(4px);background:var(--sun)}
+#controls .hint{outline-color:var(--sun);background:var(--sun)}
+#controls button:focus-visible,#mute:focus-visible,.card button:focus-visible,.card a:focus-visible{outline:3px solid var(--sun)}
+kbd{font:inherit;background:var(--ink);color:var(--paper);border-radius:6px;padding:0 8px}
+#overlay{position:absolute;inset:0;display:none;align-items:flex-start;justify-content:center;padding:14px;overflow:auto}
+#overlay.on{display:flex}
+.card{background:var(--paper);color:var(--ink);border:5px solid var(--ink);border-radius:22px;padding:18px 28px;max-width:740px;text-align:center}
+.card h1{font-size:clamp(30px,5vw,56px);line-height:1;margin:4px 0 10px;text-wrap:balance}
+.card p{font-size:clamp(16px,2vw,21px);line-height:1.3;font-weight:500;margin:0 auto 14px;max-width:54ch;text-wrap:pretty}
+.card button{font:inherit;font-size:24px;background:var(--sun);color:var(--ink);border:4px solid var(--ink);border-radius:14px;padding:8px 30px;cursor:pointer}
+.card a{color:#5b34a8;margin-left:16px;font-size:18px}
+.card code{display:inline-block;background:var(--ink);color:var(--paper);border-radius:10px;padding:6px 12px;font-size:clamp(12px,1.6vw,17px);margin-top:8px}
+.vs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 12px}
+.vs div{border-radius:14px;padding:10px;font-size:16px;line-height:1.25;color:var(--paper);background:#c8203f}
+.vs div+div{background:#1b7f4b}.vs b{display:block;font-size:clamp(20px,3.4vw,34px)}
+@media (max-width:640px){#controls{gap:6px;padding:8px}#controls button{flex-direction:column;gap:0;min-height:88px}#controls kbd{display:none}.card{padding:14px}.card a{display:block;margin:10px 0 0}}
+</style>
+</head>
+<body>
+<header><div id="clock">5:00 PM</div><div id="score">0</div><div id="hearts" role="img" aria-label="3 lives"></div><button id="mute">Sound on</button></header>
+<main><canvas id="c" role="img" aria-label="You run from behind towards gates marked with a fox, a bear or an owl"></canvas><div id="overlay"></div></main>
+<div id="controls"></div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const IDS = ['fox', 'bear', 'owl'];
+const WHO = {
+  fox: { name: 'Fox', key: '←', color: '#f0642f', url: 'fox.me' },
+  bear: { name: 'Bear', key: '↓', color: '#1f8a87', url: 'bear.shop' },
+  owl: { name: 'Owl', key: '→', color: '#7049bd', url: 'owl.library' },
+};
+const KEYS = { arrowleft: 'fox', 1: 'fox', arrowdown: 'bear', 2: 'bear', arrowright: 'owl', 3: 'owl', arrowup: 'jump', ' ': 'jump' };
+const INK = '#241b35', PAPER = '#fffbf2', SUN = '#f5b82e';
+const ART = {
+  fox: '<g stroke="#241b35" stroke-width="4" stroke-linejoin="round"><path d="M-50-52-18-34H18L50-52 48 0Q40 30 0 52-40 30-48 0Z" fill="#f0642f"/><path d="M-47 6Q-20 4 0 28 20 4 47 6 38 32 0 52-38 32-47 6Z" fill="#fff3e0"/></g><path d="M-42-40-25-29-40-14ZM42-40 25-29 40-14Z" fill="#241b35"/><ellipse cx="-20" cy="-5" rx="6" ry="8" fill="#241b35"/><ellipse cx="20" cy="-5" rx="6" ry="8" fill="#241b35"/><circle cy="46" r="8" fill="#241b35"/>',
+  bear: '<g stroke="#241b35" stroke-width="4"><circle cx="-35" cy="-35" r="18" fill="#1f8a87"/><circle cx="35" cy="-35" r="18" fill="#1f8a87"/><ellipse cy="5" rx="50" ry="46" fill="#1f8a87"/><ellipse cy="24" rx="24" ry="18" fill="#dff3ea"/></g><circle cx="-35" cy="-35" r="8" fill="#dff3ea"/><circle cx="35" cy="-35" r="8" fill="#dff3ea"/><circle cx="-19" cy="-5" r="7" fill="#241b35"/><circle cx="19" cy="-5" r="7" fill="#241b35"/><ellipse cy="17" rx="10" ry="7" fill="#241b35"/>',
+  owl: '<path d="M-48-52Q-20-30 0-32 20-30 48-52 56 12 37 36 18 52 0 52-18 52-37 36-56 12-48-52Z" fill="#7049bd" stroke="#241b35" stroke-width="4" stroke-linejoin="round"/><circle cx="-21" cy="-4" r="20" fill="#fff3e0" stroke="#241b35" stroke-width="4"/><circle cx="21" cy="-4" r="20" fill="#fff3e0" stroke="#241b35" stroke-width="4"/><circle cx="-19" cy="-4" r="9" fill="#241b35"/><circle cx="19" cy="-4" r="9" fill="#241b35"/><path d="M-9 13H9L0 31Z" fill="#f5b82e" stroke="#241b35" stroke-width="3" stroke-linejoin="round"/>',
+  robot: '<g stroke="#241b35" stroke-width="4"><path d="M0-40V-52"/><circle cy="-52" r="5" fill="#f0642f"/><rect x="-36" y="-40" width="72" height="48" rx="14" fill="#cfd8e6"/><rect x="-28" y="12" width="56" height="40" rx="10" fill="#a9b6cc"/></g><circle cx="-15" cy="-17" r="7" fill="#241b35"/><circle cx="15" cy="-17" r="7" fill="#241b35"/>',
+};
+const IMG = {};
+for (const [id, art] of Object.entries(ART)) {
+  IMG[id] = new Image();
+  IMG[id].src = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="-60 -60 120 120" width="480" height="480">${art}</svg>`)}`;
+}
+const ACT = [40, 25], D = 6, GAP2 = 8.5;
+const testing = location.hash === '#test';
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = (not) => { const p = IDS.filter((i) => i !== not); return p[Math.floor(Math.random() * p.length)]; };
+let G;
+
+/* ---------- sound ---------- */
+let audio, muted = testing;
+function tone(f, dur = .12, type = 'square', vol = .06, to = f, delay = 0) {
+  if (muted || !audio) return;
+  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + delay;
+  o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(to, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + dur);
+}
+const SCALE = [523, 587, 659, 784, 880, 1047, 1175, 1319, 1568];
+const sfx = {
+  swap: () => tone(330, .08, 'triangle', .14, 520),
+  pass: (n) => tone(SCALE[Math.min(n, 8)], .16, 'triangle', .16),
+  crash: () => { tone(160, .4, 'sawtooth', .13, 40); tone(900, .12, 'square', .07, 200); },
+  slap: () => tone(240, .16, 'sawtooth', .1, 70),
+  jump: () => tone(260, .18, 'square', .05, 620),
+  no: () => tone(140, .12, 'square', .07, 100),
+  throw: () => tone(700, .1, 'sawtooth', .05, 1500),
+};
+const BASS = [[110, 110, 0, 131, 98, 98, 0, 117], [131, 196, 262, 196, 175, 220, 262, 330]];
+function music(dt) {
+  G.beat -= dt;
+  if (G.beat > 0) return;
+  const step = G.act ? .135 : .2 - .05 * G.t / ACT[0];
+  G.beat = step;
+  const i = G.step++ % 8, f = BASS[G.act][i];
+  if (f) tone(f, step * .9, 'triangle', .1);
+  if (i % 4 === 0) tone(150, .1, 'sine', .22, 45);
+  if (i % 4 === 2) tone(5000, .03, 'square', .012);
+}
+
+/* ---------- rules ---------- */
+function reset() {
+  G = { phase: 'title', act: 0, t: 0, run: 0, speed: 9, mask: 'fox', since: 9, pressed: false, lock: 0, jump: 0, hearts: 3, ents: [], next: 0, made: 0, last: 'fox', score: 0, combo: 0,
+    a: { ok: 0, bad: 0, t: 0 }, b: { ok: 0, bad: 0 }, shards: [], pops: [], shots: [], shake: 0, flash: 0, stop: 0, tumble: 0, ending: 0, throwing: 0, beat: 0, step: 0, hint: null, jumped: false, stamp: null };
+  hud(); controls();
+}
+const mult = () => 1 + Math.floor(G.combo / 5);
+const JUMP = .72;
+const height = () => (G.jump > 0 ? Math.sin((1 - G.jump / JUMP) * Math.PI) * 135 : 0);
+const eta = (e) => e.z / G.speed;
+function pop(text, color = PAPER, size = 40, y = .5) { G.pops.push({ text, color, size, y, life: .9 }); }
+function spawnRunnerGate() {
+  const n = ++G.made;
+  const who = n <= 4 ? ['bear', 'owl', 'owl', 'fox'][n - 1] : Math.random() < .28 ? G.last : pick(G.last);
+  const robot = n === 4 || (n > 5 && Math.random() < .36);
+  const flip = !robot && n > 8 && Math.random() < .32;
+  G.last = who;
+  G.ents.push({ type: 'gate', n, who, z: n === 1 ? 17 : 34, robot, shows: flip ? pick(who) : who, turn: 0 });
+}
+function press(k) {
+  if (G.phase !== 'run') return;
+  if (k === 'jump') { if (!G.act && G.jump <= 0) { G.jump = JUMP; G.jumped = true; sfx.jump(); } return; }
+  if (G.lock > 0) return;
+  if (G.act) return shoot(k);
+  if (k === G.mask) { // You forgot who you were: a small stumble.
+    G.lock = .3; G.combo = 0; sfx.no(); pop(`Already ${WHO[k].name}!`, SUN, 34, .56); G.since = 0; return;
+  }
+  G.mask = k; G.since = 0; G.pressed = true; sfx.swap();
+}
+function shoot(k) {
+  const gate = G.ents.find((e) => !e.claimed && e.z < 30);
+  if (!gate) return;
+  G.throwing = .15; sfx.throw();
+  if (gate.who !== k) { G.lock = .2; G.combo = 0; sfx.no(); pop('Refused. No harm done.', SUN, 30, .56); G.shots.push({ who: k, z: gate.z, life: .22, max: .22, miss: true }); return; }
+  gate.claimed = true;
+  G.combo++; G.b.ok++; G.score += 100 * mult();
+  G.shots.push({ who: k, gate, z: gate.z, life: .12, max: .12 });
+  if (G.combo % 10 === 0) pop(`${G.combo} IN A ROW!`, SUN, 52, .3);
+}
+function pass(gate) {
+  G.combo++; G.a.ok++;
+  const close = G.pressed && G.since < .45;
+  G.score += 100 * mult() * (close ? 2 : 1);
+  pop(close ? 'LAST SECOND! ×2' : `+${100 * mult()}`, close ? SUN : PAPER, close ? 46 : 32, .42);
+  sfx.pass(G.combo % 9); burst(gate, 16); G.pressed = false;
+}
+function crash(gate) {
+  G.combo = 0; G.shake = .4; G.flash = .25; sfx.crash(); burst(gate, 22);
+  if (G.act) { G.b.bad++; return; }
+  G.a.bad++; G.hearts--; G.stop = .12; G.tumble = .6;
+  G.stamp = { text: 'WRONG MASK!', sub: `You were ${WHO[G.mask].name}. ${WHO[gate.who].name} is furious.`, life: 1.3 };
+  if (G.hearts <= 0) G.ending = 1;
+}
+function update(dt) {
+  for (const list of ['shards', 'pops', 'shots']) { G[list].forEach((p) => { p.life -= dt; }); }
+  G.shards.forEach((p) => { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 900 * dt; p.r += p.vr * dt; });
+  for (const s of G.shots) if (s.life <= 0 && s.gate) { burst(s.gate, 12); sfx.pass(G.combo % 9); G.ents = G.ents.filter((e) => e !== s.gate); }
+  for (const list of ['shards', 'pops', 'shots']) G[list] = G[list].filter((p) => p.life > 0);
+  for (const k of ['shake', 'flash', 'tumble', 'throwing']) G[k] = Math.max(0, G[k] - dt);
+  if (G.stamp && (G.stamp.life -= dt) <= 0) G.stamp = null;
+  if (G.phase === 'title') G.run += dt * 7;
+  if (G.phase !== 'run') return;
+  music(dt);
+  if (G.stop > 0) { G.stop -= dt; return; }
+
+  // The first few gates wait for you, so you learn by doing.
+  const gate = G.ents.find((e) => e.type === 'gate'), roll = G.ents.find((e) => e.type === 'roll');
+  let slow = 1; G.hint = null;
+  if (!G.act && gate) {
+    if (gate.n <= 2 && G.mask !== gate.who && eta(gate) < 1.5) { slow = eta(gate) < .7 ? .02 : .35; G.hint = { key: gate.who, text: `Press ${WHO[gate.who].key} to be ${WHO[gate.who].name}` }; }
+    else if (gate.n === 3 && G.mask === gate.who && eta(gate) < 1.5) G.hint = { text: 'Same animal? Do nothing!' };
+    if (roll && !G.jumped && G.jump <= 0 && roll.z / (G.speed * 1.45) < .9) { slow = roll.z / (G.speed * 1.45) < .4 ? .02 : .4; G.hint = { key: 'jump', text: 'Jump it! Press ↑' }; }
+  }
+  if (G.act && G.b.ok < 2 && gate) G.hint = { key: gate.who, text: `Throw ${WHO[gate.who].name} at the gate: ${WHO[gate.who].key}` };
+  dt *= slow;
+  G.t += dt; G.since += dt; G.lock = Math.max(0, G.lock - dt); G.jump = Math.max(0, G.jump - dt);
+  const target = G.act ? 13 + Math.min(G.combo, 34) * .4 : 9 + 6 * G.t / ACT[0];
+  G.speed += (target - G.speed) * Math.min(1, dt * 3);
+  G.run += G.speed * dt;
+  if (!G.act) G.a.t = G.t;
+  if (G.ending > 0 && (G.ending -= dt) <= 0) return twist();
+  if (G.t >= ACT[G.act]) return G.act ? finale() : twist();
+
+  if (!G.act && (G.next -= dt) <= 0) {
+    spawnRunnerGate();
+    G.next = G.made === 1 ? .4 : 2.1 - G.t / ACT[0];
+    const e = G.ents.at(-1);
+    if (e.robot) { e.z += G.speed * .9; G.next += .9; }
+  }
+  if (G.act) for (let z = Math.max(8, ...G.ents.map((e) => e.z)); z < 60; z += GAP2) { G.last = Math.random() < .2 ? G.last : pick(G.last); G.ents.push({ type: 'gate', who: G.last, shows: G.last, z: z + GAP2, turn: 0 }); }
+
+  for (const e of [...G.ents]) {
+    e.z -= G.speed * dt * (e.type === 'roll' ? 1.45 : 1);
+    if (e.type === 'gate' && !G.act) {
+      if (e.robot && !e.thrown && eta(e) < 2.26) { e.thrown = true; G.ents.push({ type: 'roll', who: pick(e.n === 4 ? null : G.mask), z: e.z }); tone(620, .08, 'square', .06, 900); }
+      if (e.shows !== e.who && eta(e) < 1.15) { e.turn += dt * 6; if (e.turn >= 1) { e.shows = e.who; tone(1200, .06); } } else if (e.turn > 0) e.turn = Math.max(0, e.turn - dt * 6);
+    }
+    if (e.z > 0 || e.claimed) continue;
+    G.ents = G.ents.filter((x) => x !== e);
+    if (e.type === 'roll') {
+      if (height() > 32) { G.score += 50; pop('Dodged! +50', PAPER, 30, .6); }
+      else { G.mask = e.who; G.since = 0; G.pressed = false; G.shake = .15; sfx.slap(); pop('MASK SWAPPED!', '#ff8f7a', 36, .56); }
+    } else if (!G.act && G.mask === e.who) pass(e); else crash(e);
+  }
+  G.ents.sort((a, b) => a.z - b.z);
+}
+
+/* ---------- drawing ---------- */
+const cv = $('c'), cx = cv.getContext('2d');
+let W = 900, H = 640, K = 1, HY = 230, GY = 540;
+function resize() {
+  const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1);
+  cv.width = Math.max(1, r.width * dpr); cv.height = Math.max(1, r.height * dpr);
+  K = Math.min(r.width / 780, r.height / 620) || 1; W = r.width / K; H = r.height / K; K *= dpr;
+  HY = H * .36; GY = H * .86;
+}
+const P = (z) => D / (Math.max(z, -4.5) + D);
+const Y = (p) => HY + (GY - HY) * p;
+function text(s, x, y, size, fill = PAPER, stroke = INK) {
+  cx.font = `800 ${size}px "Bricolage Grotesque",system-ui,sans-serif`; cx.textAlign = 'center'; cx.lineJoin = 'round';
+  if (stroke) { cx.lineWidth = size * .26; cx.strokeStyle = stroke; cx.strokeText(s, x, y); }
+  cx.fillStyle = fill; cx.fillText(s, x, y);
+}
+function box(x, y, w, h, fill, r = 0, lw = 7) {
+  cx.beginPath(); cx.roundRect(x, y, w, h, r); cx.fillStyle = fill; cx.fill();
+  if (lw) { cx.lineWidth = lw; cx.strokeStyle = INK; cx.stroke(); }
+}
+const face = (id, x, y, s) => { if (IMG[id].complete) cx.drawImage(IMG[id], x - s / 2, y - s / 2, s, s); };
+function burst(e, n) {
+  const p = P(e.z), color = WHO[e.who].color;
+  for (let i = 0; i < n; i++) G.shards.push({ x: W / 2 + rnd(-250, 250) * p, y: Y(p) - rnd(20, 360) * p, vx: rnd(-900, 900) * (.35 + p), vy: rnd(-700, 100) * (.4 + p), r: rnd(0, 6), vr: rnd(-12, 12), s: rnd(24, 80) * p + 6, color: i % 3 ? color : PAPER, life: .8 });
+  G.shards.push({ face: e.who, x: W / 2, y: Y(p) - 200 * p, vx: rnd(-500, 500), vy: -650, r: 0, vr: rnd(-9, 9), s: 240 * p, life: .8 });
+}
+function drawGate(e) {
+  const p = P(e.z);
+  cx.save(); cx.globalAlpha = Math.min(1, Math.max(0, (62 - e.z) / 14));
+  cx.translate(W / 2, Y(p)); cx.scale(p, p);
+  const c = WHO[e.shows].color;
+  box(-280, -380, 560, 380, c); cx.fillStyle = 'rgba(255,255,255,.16)'; cx.fillRect(-276, -376, 552, 60);
+  cx.lineWidth = 6; cx.strokeStyle = INK; cx.beginPath(); cx.moveTo(0, -380); cx.lineTo(0, 0); cx.stroke();
+  cx.beginPath(); cx.arc(0, -180, 148, 0, 7); cx.fillStyle = PAPER; cx.fill(); cx.lineWidth = 8; cx.stroke();
+  cx.save(); cx.translate(0, -180); cx.scale(Math.max(.05, Math.abs(Math.cos(e.turn * Math.PI / 2))), 1); face(e.shows, 0, 0, 240); cx.restore();
+  box(-326, -430, 50, 430, SUN); box(276, -430, 50, 430, SUN); box(-326, -440, 652, 58, INK, 10);
+  text(WHO[e.shows].url, 0, -399, 38, PAPER, null);
+  if (e.robot) { face('robot', 170, -500, 150); }
+  cx.restore();
+}
+function drawRunner() {
+  const y = GY - height(), front = G.phase === 'twist' || G.phase === 'end', s = Math.sin(G.run * 1.7), still = front ? 0 : 1;
+  cx.fillStyle = 'rgba(36,27,53,.35)'; cx.beginPath(); cx.ellipse(W / 2, GY + 4, 62 - height() * .15, 13, 0, 0, 7); cx.fill();
+  cx.save(); cx.translate(W / 2, y - Math.abs(s) * 9 * still);
+  if (G.tumble > 0) { cx.translate(0, -90); cx.rotate(G.tumble / .6 * Math.PI * 2); cx.translate(0, 90); }
+  cx.lineCap = 'round'; cx.strokeStyle = INK;
+  for (const d of [-1, 1]) { const up = Math.max(0, s * d) * 26 * still; cx.lineWidth = 30; cx.beginPath(); cx.moveTo(d * 20, -52); cx.lineTo(d * 22, -8 - up); cx.stroke(); }
+  for (const d of [-1, 1]) { const thr = G.throwing > 0 && d === 1; cx.lineWidth = 32; cx.strokeStyle = INK; cx.beginPath(); cx.moveTo(d * 44, -112); cx.lineTo(d * (thr ? 58 : 68), thr ? -190 : -78 + s * d * 18 * still); cx.stroke(); cx.lineWidth = 20; cx.strokeStyle = SUN; cx.stroke(); }
+  box(-50, -134, 100, 90, SUN, 26, 6);
+  if (!front) { box(-34, -122, 68, 58, '#dba765', 6, 5); cx.fillStyle = '#a9763a'; cx.fillRect(-6, -120, 12, 54); }
+  cx.beginPath(); cx.arc(0, -172, 44, 0, 7); cx.fillStyle = front ? '#d99566' : '#4a2c2a'; cx.fill(); cx.lineWidth = 6; cx.strokeStyle = INK; cx.stroke();
+  if (front) {
+    cx.beginPath(); cx.moveTo(-44, -174); cx.quadraticCurveTo(-46, -218, 0, -218); cx.quadraticCurveTo(46, -218, 44, -174); cx.quadraticCurveTo(10, -200, -44, -174); cx.fillStyle = '#4a2c2a'; cx.fill(); cx.stroke();
+    cx.fillStyle = INK; for (const d of [-1, 1]) { cx.beginPath(); cx.arc(d * 15, -168, 5, 0, 7); cx.fill(); }
+    cx.beginPath(); cx.arc(0, -158, 17, .1, Math.PI - .1); cx.closePath(); cx.fillStyle = PAPER; cx.fill(); cx.lineWidth = 4; cx.stroke();
+  } else if (!G.act) {
+    cx.lineWidth = 7; cx.strokeStyle = PAPER; cx.beginPath(); cx.moveTo(-43, -176); cx.quadraticCurveTo(0, -160, 43, -176); cx.stroke();
+    cx.fillStyle = PAPER; cx.beginPath(); cx.moveTo(0, -168); cx.lineTo(-18, -180); cx.lineTo(-18, -156); cx.lineTo(18, -180); cx.lineTo(18, -156); cx.fill();
+  }
+  cx.restore();
+  // You see your mask for a moment, then you have to remember.
+  if (!G.act && G.phase === 'run') {
+    const known = G.since < .9 || G.made < 3, bx = W / 2 + 118, by = y - 226;
+    cx.beginPath(); cx.arc(bx, by, 40, 0, 7); cx.fillStyle = PAPER; cx.fill(); cx.lineWidth = 6; cx.strokeStyle = INK; cx.stroke();
+    if (known) face(G.mask, bx, by, 60); else text('?', bx, by + 17, 50, INK, null);
+    text('YOU', bx, by + 62, 20);
+  }
+}
+function draw() {
+  cx.setTransform(K, 0, 0, K, 0, 0);
+  if (G.shake > 0 && !calm) cx.translate(rnd(-1, 1) * G.shake * 50, rnd(-1, 1) * G.shake * 40);
+  const good = G.act === 1, sky = cx.createLinearGradient(0, 0, 0, HY);
+  sky.addColorStop(0, good ? '#5cc9b3' : '#e2604a'); sky.addColorStop(1, good ? '#d8f5dc' : '#ffd08a');
+  cx.fillStyle = sky; cx.fillRect(-60, -60, W + 120, HY + 61);
+  cx.fillStyle = good ? '#fffbf2' : '#fff0c2'; cx.beginPath(); cx.arc(W / 2, HY, 105, Math.PI, 0); cx.fill();
+  cx.fillStyle = good ? '#3fa793' : '#a63f50';
+  for (let i = 0; i < 26; i++) { const h = 24 + (i * 53 % 70), x = W / 2 + (i - 13) * 74; if (Math.abs(i - 12.5) > 1.6) cx.fillRect(x, HY - h, 58, h); }
+  cx.fillStyle = good ? '#f5b82e' : '#d98a4e'; cx.fillRect(-60, HY, W + 120, H - HY + 60);
+  const far = P(80), near = P(-4.5), road = (k, a, b, color) => { cx.fillStyle = color; cx.beginPath(); cx.moveTo(W / 2 + k[0] * a, Y(a)); cx.lineTo(W / 2 + k[1] * a, Y(a)); cx.lineTo(W / 2 + k[1] * b, Y(b)); cx.lineTo(W / 2 + k[0] * b, Y(b)); cx.fill(); };
+  for (let i = 28; i >= 0; i--) { // stripes and roadside posts sell the speed
+    const z = i * 4 - (G.run % 4) - 4;
+    if (Math.floor(G.run / 4 + i) % 2) road([-3000, 3000], P(z + 4), P(z), good ? '#eda51f' : '#cf7d42');
+  }
+  road([-350, 350], far, near, INK); road([-330, 330], far, near, good ? '#39527a' : '#4d3d68');
+  for (let i = 20; i >= 0; i--) { const z = i * 4 - (G.run % 4) - 4; for (const x of [-115, 115]) road([x - 7, x + 7], P(z + 2), P(z), 'rgba(255,251,242,.55)'); }
+  for (let i = 12; i >= 0; i--) { const z = i * 8 - (G.run % 8) - 3, p = P(z); for (const d of [-1, 1]) { cx.save(); cx.translate(W / 2 + d * 470 * p, Y(p)); cx.scale(p, p); box(-13, -230, 26, 230, INK, 0, 0); box(-32, -270, 64, 54, good ? PAPER : SUN, 14); cx.restore(); } }
+  for (const e of [...G.ents].reverse()) {
+    if (e.type === 'gate') drawGate(e);
+    else { const p = P(e.z); cx.save(); cx.translate(W / 2 + 250 * Math.min(1, Math.max(0, e.z / 9)) * p, Y(p)); // comes in from the side, so your head never hides it
+      cx.scale(p, p); cx.fillStyle = 'rgba(0,0,0,.35)'; cx.beginPath(); cx.ellipse(0, 0, 62, 13, 0, 0, 7); cx.fill(); cx.translate(0, -60); cx.beginPath(); cx.arc(0, 0, 74, 0, 7); cx.fillStyle = '#ff5a4a'; cx.fill(); cx.lineWidth = 7; cx.strokeStyle = INK; cx.stroke(); cx.rotate(-e.z * .5); face(e.who, 0, 0, 122); cx.restore(); }
+  }
+  drawRunner();
+  for (const s of G.shots) { const k = 1 - s.life / s.max, p = 1 + (P(s.z) - 1) * (s.miss ? Math.sin(k * Math.PI) : k); face(s.who, W / 2 + 50 * (1 - k), Y(p) - 200 * p, 170 * p + 20); }
+  for (const p of G.shards) { cx.save(); cx.globalAlpha = Math.min(1, p.life * 2.5); cx.translate(p.x, p.y); cx.rotate(p.r); if (p.face) face(p.face, 0, 0, p.s); else box(-p.s / 2, -p.s / 3, p.s, p.s * .66, p.color, 0, 4); cx.restore(); }
+  if (G.phase === 'run' && (good ? G.speed > 18 : G.speed > 13)) { cx.strokeStyle = 'rgba(255,251,242,.5)'; cx.lineWidth = 4; for (let i = 0; i < 16; i++) { const a = i * .3927 + (G.run % 7), r = 330 + (i * 97 % 160); cx.beginPath(); cx.moveTo(W / 2 + Math.cos(a) * r, H * .45 + Math.sin(a) * r); cx.lineTo(W / 2 + Math.cos(a) * (r + 130), H * .45 + Math.sin(a) * (r + 130)); cx.stroke(); } }
+  if (G.flash > 0) { cx.fillStyle = `rgba(200,32,63,${G.flash * 1.8})`; cx.fillRect(-60, -60, W + 120, H + 120); }
+  for (const p of G.pops) text(p.text, W / 2, H * p.y - (0.9 - p.life) * 60, p.size, p.color);
+  if (G.stamp) { cx.save(); cx.translate(W / 2, H * .3); cx.rotate(-.08); text(G.stamp.text, 0, 0, 84, '#ff5a4a'); text(G.stamp.sub, 0, 46, 30); cx.restore(); }
+  if (G.phase === 'run' && G.hint) text(G.hint.text, W / 2, H * .16, 44, SUN);
+  if (G.phase === 'run' && mult() > 1) text(`×${mult()}`, 70, 84, 58, SUN);
+}
+
+/* ---------- page around the canvas ---------- */
+function hud() {
+  const m = Math.floor(G.act ? 40 + 20 * G.t / ACT[1] : 40 * G.t / ACT[0]);
+  $('clock').textContent = m >= 60 ? '6:00 PM' : `5:${String(m).padStart(2, '0')} PM`;
+  $('score').textContent = G.score.toLocaleString('en-US');
+  const h = G.act ? '' : '♥'.repeat(Math.max(0, G.hearts)) + '♡'.repeat(3 - Math.max(0, G.hearts));
+  if ($('hearts').textContent !== h) { $('hearts').textContent = h; $('hearts').setAttribute('aria-label', `${G.hearts} of 3 lives`); }
+  document.querySelectorAll('#controls button').forEach((b) => b.classList.toggle('hint', G.phase === 'run' && G.hint?.key === b.dataset.k));
+}
+function controls() {
+  $('controls').innerHTML = IDS.map((id) => `<button data-k="${id}"><img alt="" src="${IMG[id].src}">${G.act ? 'Throw ' : ''}${WHO[id].name} <kbd>${WHO[id].key}</kbd></button>`).join('') + (G.act ? '' : '<button data-k="jump">Jump <kbd>↑</kbd></button>');
+}
+function card(html, next) {
+  G.next2 = next; G.cardAt = performance.now();
+  $('overlay').innerHTML = `<div class="card">${html}</div>`; $('overlay').className = 'on';
+}
+function go() {
+  if (!$('overlay').className || (!testing && performance.now() - G.cardAt < 500)) return;
+  $('overlay').className = ''; G.next2();
+}
+function start() { reset(); G.phase = 'run'; }
+function title() {
+  reset();
+  card('<h1>Wrong Mask</h1><p><b>Be the animal on the gate, or smash into it.</b><br>The catch: you can’t see your own mask.</p><button data-go>Run!</button>', start);
+}
+function twist() {
+  G.phase = 'twist'; G.ents = []; G.hint = null; G.stamp = null; G.ending = 0; G.jump = 0; G.shots = [];
+  G.act = 1; G.t = 0; G.combo = 0; G.lock = 0; G.last = null;
+  controls();
+  [523, 659, 784, 1047].forEach((f, i) => tone(f, .3, 'triangle', .15, f, i * .12));
+  card(`<h1>Stop wearing masks. Throw them.</h1><p>${G.a.bad ? `You hit ${G.a.bad} gate${G.a.bad > 1 ? 's' : ''} as the wrong animal. ` : ''}You have one face, so stop using it. Same keys, but now each one <b>throws</b> a mask at the next gate. I call this trick <b>AlterEgo</b>.</p><button data-go>Let’s go</button>`, () => { G.phase = 'run'; G.speed = 13; });
+}
+function finale() {
+  G.phase = 'end'; G.ents = []; G.hint = null; G.t = ACT[1];
+  let best = G.score;
+  try { best = Math.max(best, Number(localStorage.wrongMaskBest) || 0); if (!testing) localStorage.wrongMaskBest = best; } catch { /* private mode: no saved best */ }
+  card(`<h1>${G.score.toLocaleString('en-US')}</h1><div class="vs"><div>Wearing the mask<b>${G.a.ok} gates, ${G.a.bad} crash${G.a.bad === 1 ? '' : 'es'}</b>in ${Math.round(G.a.t)} seconds</div><div>Throwing the mask<b>${G.b.ok} gates, ${G.b.bad} missed</b>in ${ACT[1]} seconds</div></div>
+    <p><b>This is my real problem.</b> The masks are my accounts on Vercel, Render and GitHub, and nothing shows which one I’m using. So I built AlterEgo: every command names its own account.<br><code>alterego exec bear -- vercel deploy</code></p>
+    <button data-go>Run again</button><a href="https://github.com/HarshVMehta/alterego" target="_blank" rel="noopener">See the real AlterEgo</a><p style="margin:10px 0 0">Best: ${best.toLocaleString('en-US')}</p>`, start);
+}
+function wake() { try { audio ??= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch { /* no sound available */ } }
+const glow = (k, on) => $('controls').querySelector(`[data-k=${k}]`)?.classList.toggle('hit', on);
+addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = KEYS[e.key.toLowerCase()];
+  if (k) e.preventDefault();
+  if (e.repeat) return;
+  wake();
+  if ($('overlay').className) { if (e.key === ' ' || (e.key === 'Enter' && document.activeElement === document.body)) go(); return; }
+  if (k) { press(k); glow(k, true); }
+});
+addEventListener('keyup', (e) => { const k = KEYS[e.key.toLowerCase()]; if (k) { e.preventDefault(); glow(k, false); } });
+addEventListener('pointerdown', (e) => {
+  wake();
+  const b = e.target.closest('[data-k]');
+  if (b) { press(b.dataset.k); glow(b.dataset.k, true); } else if (e.target === cv) press('jump');
+});
+addEventListener('pointerup', () => document.querySelectorAll('.hit').forEach((b) => b.classList.remove('hit')));
+addEventListener('click', (e) => {
+  if (e.target.closest('[data-go]')) go();
+  else if (e.target.id === 'mute') { muted = !muted; e.target.textContent = muted ? 'Sound off' : 'Sound on'; e.target.blur(); }
+  else if (e.detail === 0 && e.target.closest('[data-k]')) press(e.target.closest('[data-k]').dataset.k); // Enter on a focused button
+});
+addEventListener('resize', resize);
+new ResizeObserver(resize).observe(cv);
+
+// index.html#test: two bots play the whole game and check the rules.
+function bot(good) {
+  const gate = G.ents.find((e) => e.type === 'gate' && !e.claimed), roll = G.ents.find((e) => e.type === 'roll');
+  if (G.act) { if (gate && gate.z < 20 && G.lock <= 0) press(gate.who); return; }
+  if (good && roll && roll.z / (G.speed * 1.45) < .35) press('jump');
+  if (gate && (good || gate.n <= 2) && eta(gate) < (good ? .6 : .9) && G.mask !== gate.who) press(gate.who);
+}
+function selfTest() {
+  const play = (good) => { title(); go(); for (let i = 0; i < 40000 && G.phase !== 'end'; i++) { if (G.phase === 'twist') go(); bot(good); update(1 / 60); } return { a: G.a, b: G.b, hearts: G.hearts, score: G.score, phase: G.phase }; };
+  const good = play(true), lazy = play(false);
+  console.assert(good.phase === 'end' && good.a.bad === 0 && good.a.ok > 15, 'a sharp player never crashes', good);
+  console.assert(good.b.ok > good.a.ok, 'throwing masks beats wearing them', good);
+  console.assert(lazy.hearts === 0 && lazy.phase === 'end', 'a lazy player crashes out but still sees the payoff', lazy);
+  return { good, lazy };
+}
+resize();
+if (testing) console.log('self-test', JSON.stringify(selfTest()));
+else {
+  title();
+  let last = performance.now();
+  requestAnimationFrame(function frame(now) {
+    update(Math.min(.04, Math.max(0, now - last) / 1000)); last = now;
+    hud(); draw();
+    requestAnimationFrame(frame);
+  });
+}
+</script>
+</body>
+</html>
